@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Musical Tinder</title>
+<meta name="description" content="Swipe right on tunes you would listen to again. The algorithm tries to learn your taste in 15 swipes.">
+<style>
+:root{
+  --bg:#14091f; --ink:#fff; --muted:#c4b8d6; --like:#2ee59d; --nope:#ff4d6d; --panel:#25143a;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{
+  min-height:100vh; min-height:100dvh; color:var(--ink);
+  background:radial-gradient(120% 80% at 50% 0%, #3a1a5c 0%, var(--bg) 60%) fixed;
+  font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  display:flex; justify-content:center;
+  -webkit-tap-highlight-color:transparent;
+}
+.app{width:min(440px,100%); min-height:100vh; min-height:100dvh; padding:16px 16px calc(16px + env(safe-area-inset-bottom)); display:flex; flex-direction:column; gap:12px}
+header{display:flex; align-items:center; justify-content:space-between; gap:12px}
+h1{margin:0; font-size:20px; letter-spacing:.2px}
+h1 span{color:var(--nope)}
+.count{color:var(--muted); font-size:14px; font-variant-numeric:tabular-nums}
+.bar{height:6px; border-radius:3px; background:#ffffff1f; overflow:hidden}
+.bar i{display:block; height:100%; background:linear-gradient(90deg,var(--nope),var(--like)); transition:width .3s}
+
+.stage{position:relative; flex:1; min-height:360px; max-height:560px; margin-top:4px}
+.behind,.card{position:absolute; inset:0; border-radius:24px}
+.behind{background:var(--panel); transform:scale(.94) translateY(14px); opacity:.7}
+.card{
+  display:flex; flex-direction:column; padding:20px; overflow:hidden; touch-action:none; cursor:grab; user-select:none;
+  background:linear-gradient(160deg,hsl(var(--h) 70% 48%),hsl(calc(var(--h) + 50) 70% 22%));
+  box-shadow:0 18px 40px #0008; will-change:transform;
+}
+.card:active{cursor:grabbing}
+.emoji{font-size:64px; line-height:1}
+.viz{display:flex; align-items:flex-end; gap:4px; height:56px; margin:14px 0 auto}
+.viz i{flex:1; background:#ffffffcc; border-radius:3px 3px 0 0; height:6%; transition:height .06s}
+.who{margin-top:14px}
+.who h2{margin:0; font-size:28px}
+.who h2 small{font-weight:400; opacity:.85}
+.key{display:inline-block; margin:6px 0 8px; padding:2px 10px; border-radius:99px; background:#0004; font-size:14px}
+.bio{margin:0 0 12px; font-size:16px; opacity:.95}
+.chips{display:flex; flex-wrap:wrap; gap:6px}
+.chip{padding:3px 10px; border-radius:99px; background:#ffffff2e; font-size:13px}
+.match{position:absolute; top:16px; right:16px; padding:4px 10px; border-radius:99px; background:#000a; font-size:14px; font-weight:600}
+.stamp{position:absolute; top:28px; padding:2px 12px; border:4px solid; border-radius:10px; font-size:30px; font-weight:800; letter-spacing:2px; opacity:0; pointer-events:none}
+.stamp.like{left:18px; color:var(--like); transform:rotate(-14deg)}
+.stamp.nope{right:18px; color:var(--nope); transform:rotate(14deg)}
+
+.controls{display:flex; justify-content:center; align-items:center; gap:20px; padding-top:4px}
+.rb{width:64px; height:64px; border-radius:50%; border:0; background:var(--panel); color:var(--ink); font-size:28px; cursor:pointer; box-shadow:0 6px 16px #0006}
+.rb.sm{width:46px; height:46px; font-size:20px}
+.rb.no{color:var(--nope)} .rb.yes{color:var(--like)}
+.rb:focus-visible,.btn:focus-visible,.row button:focus-visible{outline:3px solid #fff; outline-offset:3px}
+.hint{text-align:center; color:var(--muted); font-size:13px; margin:0}
+
+.panel{flex:1; display:flex; flex-direction:column; gap:14px; justify-content:center}
+.panel h2{margin:0; font-size:30px}
+.panel p{margin:0; color:var(--muted)}
+.btn{align-self:flex-start; padding:14px 26px; border:0; border-radius:99px; font-size:17px; font-weight:700; color:#14091f; background:linear-gradient(90deg,#ff7a93,#ffc46b); cursor:pointer}
+.big{font-size:56px; font-weight:800; line-height:1}
+.list{margin:0; padding:0; list-style:none; display:flex; flex-direction:column; gap:8px}
+.list li{display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 12px; border-radius:14px; background:var(--panel)}
+.list .t{font-size:14px; color:var(--muted)}
+.list.liked button{border:0; background:#ffffff1f; color:var(--ink); border-radius:99px; padding:6px 12px; cursor:pointer; font-size:14px}
+.sr{position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0)}
+@media (prefers-reduced-motion:reduce){ .bar i,.viz i{transition:none} }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Musical <span>Tinder</span></h1>
+    <span class="count" id="count"></span>
+  </header>
+  <div class="bar" aria-hidden="true"><i id="prog" style="width:0%"></i></div>
+  <div id="view" style="display:flex;flex-direction:column;gap:12px;flex:1"></div>
+  <div class="sr" id="live" aria-live="polite"></div>
+</div>
+
+<script>
+'use strict';
+
+// ---------- music data ----------
+const NOTE = ['C','C♯','D','E♭','E','F','F♯','G','A♭','A','B♭','B'];
+const MODES = {
+  Major:[0,2,4,5,7,9,11], Minor:[0,2,3,5,7,8,10], Dorian:[0,2,3,5,7,9,10],
+  Phrygian:[0,1,3,5,7,8,10], Pentatonic:[0,2,4,7,9]
+};
+const INSTR = {
+  Glass:{emoji:'🔮', type:'sine',     a:.01,  d:1.1, lp:6000, gain:.45},
+  Pluck:{emoji:'🪕', type:'triangle', a:.005, d:.40, lp:4000, gain:.55},
+  Buzz: {emoji:'🎛️', type:'sawtooth', a:.01,  d:.28, lp:1400, gain:.25},
+  Reed: {emoji:'🎷', type:'square',   a:.04,  d:.45, lp:1800, gain:.18}
+};
+const FIRST = ['Mara','Jules','Kai','Rio','Sol','Noor','Theo','Ines','Lux','Ravi','Wren','Odie','Luca','Maya','Dev','Zadie','Juno','Otis','Pia','Cleo'];
+const BIO = {
+  Mode:{
+    Major:'Optimist. Will absolutely lead with sunshine.',
+    Minor:'A little moody. Great in the rain.',
+    Dorian:'Sad but hopeful. It’s complicated.',
+    Phrygian:'Dramatic. Brings flamenco energy to brunch.',
+    Pentatonic:'Cannot play a wrong note. Suspiciously agreeable.'
+  },
+  Tempo:{
+    Slow:'Slow dancer, long evenings.',
+    Medium:'Walks at exactly the right pace.',
+    Fast:'Always late, somehow ahead of the beat.'
+  },
+  Texture:{
+    Sparse:'Says little, means it.',
+    Flowing:'Wonderful conversationalist.',
+    Busy:'Cannot stop talking. Don’t ask a question.'
+  }
+};
+const FEATS = ['Mode','Instrument','Tempo','Register','Texture'];
+const DECK = 15, WARMUP = 5;
+
+// ---------- deterministic rng and card generation ----------
+function rng(seed){ let s = seed >>> 0; return () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+function makeCard(seed){
+  const r = rng(seed), pick = a => a[Math.floor(r() * a.length)];
+  const mode = pick(Object.keys(MODES)), inst = pick(Object.keys(INSTR));
+  const tempo = Math.round(70 + r() * 90), reg = pick(['Low','Mid','High']), density = r();
+  const rootPc = Math.floor(r() * 12), root = {Low:36, Mid:48, High:60}[reg] + rootPc;
+  const scale = MODES[mode], span = scale.length * 2;
+  let deg = Math.floor(r() * 3);
+  const notes = [];
+  for (let i = 0; i < 16; i++){
+    if (i === 0 || r() < .35 + .6 * density){
+      deg = clamp(deg + pick([-2,-1,-1,0,1,1,2]), 0, span - 1);
+      notes.push(root + 12 * Math.floor(deg / scale.length) + scale[deg % scale.length]);
+    } else notes.push(null);
+  }
+  const f = {
+    Mode:mode, Instrument:inst, Register:reg,
+    Tempo: tempo < 95 ? 'Slow' : tempo < 125 ? 'Medium' : 'Fast',
+    Texture: density < .4 ? 'Sparse' : density < .7 ? 'Flowing' : 'Busy'
+  };
+  return {
+    name: pick(FIRST), age: 22 + Math.floor(r() * 18), key: NOTE[rootPc] + ' ' + mode,
+    hue: (Object.keys(MODES).indexOf(mode) * 60 + rootPc * 11) % 360,
+    bio: BIO.Mode[mode] + ' ' + (r() < .5 ? BIO.Tempo[f.Tempo] : BIO.Texture[f.Texture]),
+    tempo, root, notes, inst, f
+  };
+}
+
+// ---------- audio ----------
+let ac = null, master = null, analyser = null, player = null;
+const hz = m => 440 * Math.pow(2, (m - 69) / 12);
+
+function ensureAudio(){
+  if (!ac){
+    ac = new (window.AudioContext || window.webkitAudioContext)();
+    master = ac.createGain(); master.gain.value = .8;
+    analyser = ac.createAnalyser(); analyser.fftSize = 2048; analyser.smoothingTimeConstant = .6;
+    master.connect(analyser); analyser.connect(ac.destination);
+  }
+  if (ac.state === 'suspended') ac.resume();
+}
+function tone(dest, ins, freq, when, gainScale){
+  const o = ac.createOscillator(), f = ac.createBiquadFilter(), g = ac.createGain();
+  o.type = ins.type; o.frequency.value = freq;
+  f.type = 'lowpass'; f.frequency.value = ins.lp;
+  g.gain.setValueAtTime(.0001, when);
+  g.gain.exponentialRampToValueAtTime(ins.gain * gainScale, when + ins.a);
+  g.gain.exponentialRampToValueAtTime(.0001, when + ins.a + ins.d);
+  o.connect(f); f.connect(g); g.connect(dest);
+  o.start(when); o.stop(when + ins.a + ins.d + .05);
+}
+function play(card){
+  stop(); ensureAudio();
+  const bus = ac.createGain(); bus.connect(master);
+  const p = player = {bus, timer:0, alive:true};
+  const step = 60 / card.tempo / 2, ins = INSTR[card.inst];
+  let t0 = ac.currentTime + .08;
+  const bass = {type:'sine', a:.01, d:step * 4, lp:500, gain:.5};
+  (function loop(){
+    if (!p.alive) return;
+    card.notes.forEach((n, i) => { if (n !== null) tone(bus, ins, hz(n), t0 + i * step, 1); });
+    [0, 8].forEach(i => tone(bus, bass, hz(card.root - 12), t0 + i * step, 1));
+    t0 += step * card.notes.length;
+    p.timer = setTimeout(loop, Math.max(0, (t0 - ac.currentTime - .3) * 1000));
+  })();
+}
+function stop(){
+  if (!player) return;
+  const {bus} = player; player.alive = false; clearTimeout(player.timer); player = null;
+  bus.gain.cancelScheduledValues(ac.currentTime);
+  bus.gain.setTargetAtTime(0, ac.currentTime, .03);
+  setTimeout(() => bus.disconnect(), 400);
+}
+
+// ---------- taste model ----------
+let deck, idx, stats, results, busy, mode;   // mode: 'intro' | 'play' | 'end'
+const key = (f, v) => f + ':' + v;
+function score(card){
+  let s = 0;
+  for (const f of FEATS){ const st = stats[key(f, card.f[f])] || {like:0, seen:0}; s += (st.like + 1) / (st.seen + 2); }
+  return s / FEATS.length;
+}
+function learn(card, liked){
+  for (const f of FEATS){ const st = stats[key(f, card.f[f])] || (stats[key(f, card.f[f])] = {like:0, seen:0}); st.seen++; if (liked) st.like++; }
+}
+
+// ---------- views ----------
+const $ = id => document.getElementById(id);
+const view = $('view');
+let vizRaf = 0;
+
+function setProgress(){
+  $('prog').style.width = (mode === 'play' ? idx / DECK * 100 : mode === 'end' ? 100 : 0) + '%';
+  $('count').textContent = mode === 'play' ? `${idx + 1} / ${DECK}` : '';
+}
+
+function showIntro(){
+  mode = 'intro'; stop(); cancelAnimationFrame(vizRaf); setProgress();
+  let best = '';
+  try { const b = localStorage.getItem('mt-best'); if (b) best = `<p>Best: the algorithm read you ${b}% of the time.</p>`; } catch (e) {}
+  view.innerHTML = `
+    <div class="panel">
+      <div class="emoji">🎧</div>
+      <h2>Find your tune.</h2>
+      <p>Fifteen strangers will play you a few bars each. Swipe right on the ones you’d listen to again, left on the rest.</p>
+      <p>Meanwhile an algorithm is trying to learn your taste. After five swipes it starts guessing. Can you keep it honest?</p>
+      ${best}
+      <button class="btn" id="start">Start swiping (sound on)</button>
+    </div>`;
+  $('start').onclick = start;
+  $('start').focus();
+}
+
+function start(){
+  ensureAudio();
+  const base = (Date.now() ^ 0x9e3779b9) >>> 0, seen = new Set(), cards = [];
+  for (let i = 0; cards.length < DECK; i++){
+    const c = makeCard(base + i * 7919), k = c.key + c.inst + c.tempo;
+    if (!seen.has(k)){ seen.add(k); cards.push(c); }
+  }
+  deck = cards; idx = 0; stats = {}; results = []; busy = false; mode = 'play';
+  showCard();
+}
+
+function showCard(){
+  const c = deck[idx];
+  setProgress();
+  const pred = idx >= WARMUP ? Math.round(score(c) * 100) : null;
+  view.innerHTML = `
+    <div class="stage">
+      <div class="behind"></div>
+      <div class="card" id="card" style="--h:${c.hue}" aria-label="${c.name}, ${c.age}. ${c.key}. ${c.bio}">
+        <div class="stamp like">LIKE</div><div class="stamp nope">NOPE</div>
+        ${pred === null ? '' : `<div class="match" title="The algorithm’s guess">${pred}% match</div>`}
+        <div class="emoji">${INSTR[c.inst].emoji}</div>
+        <div class="viz" aria-hidden="true">${'<i></i>'.repeat(14)}</div>
+        <div class="who">
+          <h2>${c.name}, <small>${c.age}</small></h2>
+          <span class="key">${c.key} · ${c.tempo} bpm</span>
+          <p class="bio">${c.bio}</p>
+          <div class="chips">${FEATS.map(f => `<span class="chip">${c.f[f]}</span>`).join('')}</div>
+        </div>
+      </div>
+    </div>
+    <div class="controls">
+      <button class="rb sm" id="replay" aria-label="Replay from the start">↺</button>
+      <button class="rb no" id="no" aria-label="Pass (left arrow)">✕</button>
+      <button class="rb yes" id="yes" aria-label="Like (right arrow)">♥</button>
+    </div>
+    <p class="hint">Drag the card, or use ← and → keys. Space replays.</p>`;
+  $('live').textContent = `${c.name}, ${c.age}. ${c.key}, ${c.tempo} beats per minute.` + (pred === null ? '' : ` ${pred} percent match.`);
+  $('no').onclick = () => decide(false);
+  $('yes').onclick = () => decide(true);
+  $('replay').onclick = () => play(c);
+  wireDrag($('card'));
+  play(c);
+  runViz();
+}
+
+function runViz(){
+  cancelAnimationFrame(vizRaf);
+  const bars = Array.from(document.querySelectorAll('.viz i')), data = new Uint8Array(analyser.frequencyBinCount);
+  (function frame(){
+    analyser.getByteFrequencyData(data);
+    bars.forEach((b, i) => {   // log-spaced bins, roughly 45 Hz to 4 kHz
+      const lo = Math.round(2 * Math.pow(90, i / bars.length)), hi = Math.max(lo + 1, Math.round(2 * Math.pow(90, (i + 1) / bars.length)));
+      let m = 0; for (let k = lo; k < hi; k++) m = Math.max(m, data[k]);
+      b.style.height = clamp(6 + m / 255 * 94, 6, 100) + '%';
+    });
+    vizRaf = requestAnimationFrame(frame);
+  })();
+}
+
+function wireDrag(el){
+  const like = el.querySelector('.stamp.like'), nope = el.querySelector('.stamp.nope');
+  let sx = 0, sy = 0, dx = 0, down = false, lastT = 0, vx = 0;
+  const paint = () => {
+    el.style.transform = `translate(${dx}px, ${Math.abs(dx) * .12}px) rotate(${dx / 18}deg)`;
+    like.style.opacity = clamp(dx / 100, 0, 1); nope.style.opacity = clamp(-dx / 100, 0, 1);
+  };
+  el.addEventListener('pointerdown', e => { if (busy) return; down = true; sx = e.clientX; sy = e.clientY; dx = 0; vx = 0; lastT = e.timeStamp; el.style.transition = 'none'; el.setPointerCapture(e.pointerId); });
+  el.addEventListener('pointermove', e => {
+    if (!down) return;
+    const nx = e.clientX - sx, dt = Math.max(1, e.timeStamp - lastT);
+    vx = (nx - dx) / dt; dx = nx; lastT = e.timeStamp; paint();
+  });
+  const end = () => {
+    if (!down) return; down = false;
+    if (Math.abs(dx) > 110 || Math.abs(vx) > .8 && Math.abs(dx) > 40) decide(dx > 0);
+    else { el.style.transition = 'transform .25s'; dx = 0; paint(); }
+  };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+}
+
+function decide(liked){
+  if (busy || mode !== 'play') return;
+  busy = true;
+  const c = deck[idx], el = $('card');
+  const pred = idx >= WARMUP ? score(c) : null;
+  results.push({card:c, liked, pred});
+  learn(c, liked);
+  stop();
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  el.style.transition = reduce ? 'opacity .15s' : 'transform .35s ease-in, opacity .35s';
+  if (reduce) el.style.opacity = 0;
+  else { el.style.transform = `translate(${(liked ? 1 : -1) * innerWidth}px, -40px) rotate(${liked ? 30 : -30}deg)`; el.style.opacity = 0; }
+  setTimeout(() => {
+    busy = false; idx++;
+    if (idx >= DECK) showEnd(); else showCard();
+  }, reduce ? 160 : 330);
+}
+
+function showEnd(){
+  mode = 'end'; stop(); cancelAnimationFrame(vizRaf); setProgress();
+  const judged = results.filter(r => r.pred !== null);
+  const hit = judged.filter(r => (r.pred >= .5) === r.liked).length;
+  const pct = Math.round(hit / judged.length * 100);
+  try { const b = +localStorage.getItem('mt-best') || 0; if (pct > b) localStorage.setItem('mt-best', pct); } catch (e) {}
+
+  const traits = Object.entries(stats).filter(([, s]) => s.seen >= 2)
+    .map(([k, s]) => ({k: k.split(':')[1], rate: (s.like + 1) / (s.seen + 2), s}));
+  traits.sort((a, b) => b.rate - a.rate);
+  const loves = traits.filter(t => t.rate > .5).slice(0, 3);
+  const hates = traits.slice().reverse().filter(t => t.rate < .5).slice(0, 2);
+  const liked = results.filter(r => r.liked);
+  const verdict = pct >= 80 ? 'It knows you scarily well.' : pct >= 60 ? 'It’s getting there.' : 'You’re a mystery. Good.';
+
+  view.innerHTML = `
+    <div class="panel" style="justify-content:flex-start">
+      <p>The algorithm called ${hit} of your last ${judged.length} swipes</p>
+      <div class="big">${pct}%</div>
+      <p>${verdict}</p>
+      <h3 style="margin:8px 0 0">Your type</h3>
+      <ul class="list">
+        ${loves.length ? loves.map(t => `<li><span>♥ ${t.k}</span><span class="t">${t.s.like} of ${t.s.seen} liked</span></li>`).join('') : '<li><span>Nothing stood out yet.</span></li>'}
+        ${hates.map(t => `<li><span>✕ ${t.k}</span><span class="t">${t.s.like} of ${t.s.seen} liked</span></li>`).join('')}
+      </ul>
+      <h3 style="margin:8px 0 0">Your matches (${liked.length})</h3>
+      <ul class="list liked" id="matches">
+        ${liked.length ? liked.map((r, i) => `<li><span>${INSTR[r.card.inst].emoji} ${r.card.name}<br><span class="t">${r.card.key} · ${r.card.tempo} bpm</span></span><button data-i="${i}" aria-label="Play ${r.card.name}">Play</button></li>`).join('') : '<li><span>No matches. Tough crowd.</span></li>'}
+      </ul>
+      <button class="btn" id="again">Swipe again</button>
+    </div>`;
+  $('again').onclick = start;
+  document.querySelectorAll('#matches button').forEach(b => b.onclick = () => play(liked[+b.dataset.i].card));
+  $('live').textContent = `Done. The algorithm called ${pct} percent of your swipes.`;
+}
+
+document.addEventListener('keydown', e => {
+  if (mode !== 'play') return;
+  if (e.key === 'ArrowRight') { e.preventDefault(); decide(true); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); decide(false); }
+  else if (e.key === ' ' && document.activeElement.tagName !== 'BUTTON') { e.preventDefault(); play(deck[idx]); }
+});
+
+showIntro();
+</script>
+</body>
+</html>
